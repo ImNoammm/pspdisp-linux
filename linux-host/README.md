@@ -66,10 +66,24 @@ swaymsg output HEADLESS-1 mode 480x272 position 1920 0
 pspdisp -o HEADLESS-1 -i                     # capture it, buttons as a gamepad
 ```
 
-Rotation: the host only scales the captured output into the wire image, and the
-PSP does the geometric rotation itself, same as the original. So for an upright
-`-r 90` or `-r 270` view, make the captured output portrait first
-(`swaymsg output HEADLESS-1 mode 272x480`), otherwise it comes out squished.
+### Vertical mode
+
+```bash
+pspdisp --vertical             # 544x960 desktop scaled to 272x480
+pspdisp --vertical-native      # 272x480 desktop at 1:1
+pspdisp --vertical -r 270      # hold the PSP the other way up
+```
+
+The first argument can also be `vertical` or `vertical-native`. On sway
+and Hyprland the larger preset requests 1.6x desktop scale (340x600 logical
+pixels). Native X11 keeps the session's scale. Both presets use the existing
+portrait JPEG format. The host averages each 2x2 block for the larger
+preset, then the PSP rotates the result once.
+
+The presets need a new virtual output. They stop if it cannot be created
+at the requested size. Use `-o NAME -r 90` or `-r 270` with an existing
+portrait output. Selecting a landscape source with a quarter turn alone
+can stretch its image.
 
 ## Options
 
@@ -80,6 +94,8 @@ Connection
   -k PASSWORD          Wi-Fi password, has to match the PSP
 
 What to show
+  --vertical           create a 544x960 portrait desktop and rotate 90 degrees
+  --vertical-native    create a 272x480 portrait desktop and rotate 90 degrees
   --no-display         mirror an existing screen instead of making a new one
   -o NAME              mirror this monitor by name
   -b wlr|x11|portal    capture backend (default: auto)
@@ -139,7 +155,7 @@ USB is the default. Launch PSPdisp on the PSP, pick USB, then:
 ```bash
 pspdisp                 # new virtual screen
 pspdisp -o HEADLESS-1   # capture a specific output
-pspdisp -r 90 -i        # rotate, and expose the buttons as a gamepad
+pspdisp --vertical -i   # portrait desktop, and expose buttons as a gamepad
 pspdisp -q 60 -f 25     # trade quality for speed
 ```
 

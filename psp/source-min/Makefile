@@ -14,7 +14,9 @@ ASFLAGS = $(CFLAGS)
 # -lpspdebug -lpspdisplay -lpspge -lpspctrl, and the specs add -lpspuser/-lpspsdk
 # /-lpspkernel, listing those again makes duplicate import stubs ("stubs out of
 # order"). pspDebugScreen (overlay) rides on the auto-added -lpspdebug.
-LIBS = -lpspgum -lpspgu -lpspjpeg -lpsputility -lpsppower -lpspusb -lpspkubridge -lm
+# PSPDEV links sceUtility after libc. Adding it here too can split its
+# import stubs and leave psp-fixup-imports unable to finish the EBOOT.
+LIBS = -lpspgum -lpspgu -lpspjpeg -lpsppower -lpspusb -lpspkubridge -lm
 
 LDFLAGS =
 

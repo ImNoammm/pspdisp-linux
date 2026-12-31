@@ -18,6 +18,16 @@ static void sample(capture_backend *cap, int outCol, int outRow, int outW, int o
   if (sx >= cap->width)  sx = cap->width  - 1;
   if (sy >= cap->height) sy = cap->height - 1;
   cap->pixel(sx, sy, &rgb[0], &rgb[1], &rgb[2]);
+  /* At exactly 2x portrait resolution, sample the whole source pixel
+     block so thin strokes do not disappear when they move by one pixel. */
+  if (outW == PSP_H && cap->width == outW * 2 && cap->height == outH * 2) {
+    uint8_t right[3], below[3], diagonal[3];
+    cap->pixel(sx + 1, sy,     right,    right + 1,    right + 2);
+    cap->pixel(sx,     sy + 1, below,    below + 1,    below + 2);
+    cap->pixel(sx + 1, sy + 1, diagonal, diagonal + 1, diagonal + 2);
+    for (int c = 0; c < 3; c++)
+      rgb[c] = (rgb[c] + right[c] + below[c] + diagonal[c] + 2) / 4;
+  }
 }
 
 unsigned char *frame_encode(capture_backend *cap, unsigned long *out_size, uint32_t *out_flags)

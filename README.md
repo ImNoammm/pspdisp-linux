@@ -48,6 +48,8 @@ Then launch PSPdisp from the PSP Game menu. On the full app, pick USB or WLAN.
 
 ```bash
 pspdisp               # USB; new display on sway/Hyprland/X11, mirror on KDE/GNOME
+pspdisp --vertical    # portrait desktop for holding the PSP sideways
+pspdisp --vertical-native  # portrait at 272x480 without downscaling
 pspdisp -i            # also expose PSP buttons + stick as a uinput gamepad
 pspdisp --no-display  # mirror an existing screen instead of a new one
 pspdisp -o HDMI-A-1   # mirror one specific monitor by name (Wayland and X11)
@@ -63,6 +65,15 @@ With several monitors, `-o NAME` mirrors one of them. Names come from
 Wayland. On X11, `-o` looks the geometry up for you, or you can pass an explicit
 rectangle with `-x/-y/-w/-h` (use the `WxH+X+Y` that `xrandr` prints). Drop
 `--no-display` and you get a new extra screen instead of a mirror.
+
+Hold the PSP on either side. The vertical presets rotate by 90 degrees by
+default. Add `-r 270` for the other grip. Both presets require an automatic
+second screen on sway, Hyprland or native X11. To use an existing portrait
+output, pass `-o NAME -r 90`.
+
+Rebuild and copy the minimal USB app to get the vertical blank (VSync)
+change. It waits for the LCD to release the previous buffer before drawing
+into it. The host and PSP still use the same wire protocol.
 
 [`linux-host/README.md`](linux-host/README.md) has the rest of the options.
 

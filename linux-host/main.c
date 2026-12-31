@@ -176,6 +176,9 @@ static void usage(const char *p)
    "\n"
    "What to show on the PSP:\n"
    "  (default on sway/Hyprland: create a NEW virtual screen, removed when pspdisp stops)\n"
+   "  --vertical        create a portrait desktop (544x960, rotate 90 degrees)\n"
+   "  --vertical-native create a 272x480 portrait desktop at 1:1\n"
+   "                    use -r 270 with either to turn the PSP the other way\n"
    "  --no-display      mirror an existing screen instead of a new one\n"
    "  -o NAME           mirror this monitor by name, e.g. HDMI-A-1 / DisplayPort-0\n"
    "                    (Wayland: by name; X11: looks up its xrandr geometry)\n"
@@ -230,7 +233,8 @@ int main(int argc, char **argv)
 
   /* getopt() doesn't handle long options. Handle the long ones here, then
      compact argv so getopt only sees short options. */
-  bool background = false;
+  bool background = false, region_given = false, rotation_given = false;
+  int vertical = 0;  /* source pixels per panel pixel, 0 for regular operation */
   int w = 1;
   for (int a = 1; a < argc; a++) {
     if (!strcmp(argv[a], "--help")) { usage(argv[0]); return 0; }
@@ -242,6 +246,16 @@ int main(int argc, char **argv)
       int r = system("pkill -TERM -u \"$(id -u)\" -x pspdisp 2>/dev/null");
       printf(r == 0 ? "stopped pspdisp.\n" : "no running pspdisp found.\n");
       return 0;
+    }
+    if (!strcmp(argv[a], "--vertical") || !strcmp(argv[a], "--vertical-native") ||
+        (a == 1 && (!strcmp(argv[a], "vertical") || !strcmp(argv[a], "vertical-native")))) {
+      int factor = strstr(argv[a], "-native") ? 1 : 2;
+      if (vertical && vertical != factor) {
+        fprintf(stderr, "choose one vertical display size\n");
+        return 1;
+      }
+      vertical = factor;
+      continue;
     }
     if (!strcmp(argv[a], "--no-display")) { g_opt.no_display = true; continue; }
     argv[w++] = argv[a];          /* keep everything else for getopt */
@@ -258,11 +272,11 @@ int main(int argc, char **argv)
         else                                g_opt.capture = CAPTURE_WLR;
         break;
       case 'o': g_wlr_output_name = optarg; break;
-      case 'x': g_opt.x = atoi(optarg); break;
-      case 'y': g_opt.y = atoi(optarg); break;
-      case 'w': g_opt.w = atoi(optarg); break;
-      case 'h': g_opt.h = atoi(optarg); break;
-      case 'r': g_opt.rotation = atoi(optarg); break;
+      case 'x': region_given = true; g_opt.x = atoi(optarg); break;
+      case 'y': region_given = true; g_opt.y = atoi(optarg); break;
+      case 'w': region_given = true; g_opt.w = atoi(optarg); break;
+      case 'h': region_given = true; g_opt.h = atoi(optarg); break;
+      case 'r': rotation_given = true; g_opt.rotation = atoi(optarg); break;
       case 'q': g_opt.quality = atoi(optarg); break;
       case 'f': g_opt.fps = atoi(optarg); break;
       case 'P': g_opt.tcp_port = atoi(optarg); break;
@@ -278,6 +292,24 @@ int main(int argc, char **argv)
   if (g_opt.w <= 0 || g_opt.h <= 0) { fprintf(stderr, "bad region size\n"); return 1; }
   if (g_opt.rotation && g_opt.rotation != 90 && g_opt.rotation != 180 && g_opt.rotation != 270) {
     fprintf(stderr, "bad rotation\n"); return 1; }
+
+  if (vertical) {
+    if (g_opt.no_display || g_wlr_output_name || region_given ||
+        g_opt.capture == CAPTURE_PORTAL ||
+        (g_opt.capture == CAPTURE_X11 && getenv("WAYLAND_DISPLAY")) ||
+        (g_opt.capture == CAPTURE_WLR && !getenv("WAYLAND_DISPLAY"))) {
+      fprintf(stderr, "vertical mode needs a new display on sway, Hyprland or X11. "
+                      "For an existing portrait output use -o NAME -r 90.\n");
+      return 1;
+    }
+    if (!rotation_given) g_opt.rotation = 90;
+    if (g_opt.rotation != 90 && g_opt.rotation != 270) {
+      fprintf(stderr, "vertical mode needs -r 90 or -r 270\n");
+      return 1;
+    }
+    g_opt.disp_w = vertical * PSP_H;
+    g_opt.disp_h = vertical * PSP_W;
+  }
 
   if (!acquire_lock()) return 1;     /* refuse a second, device-fighting instance */
   if (background) daemonize();       /* detach; parent prints how to --kill it */
@@ -295,7 +327,7 @@ int main(int argc, char **argv)
 
   tp  = (g_opt.transport == TRANSPORT_TCP) ? transport_tcp() : transport_usb();
   switch (g_opt.capture) {
-    case CAPTURE_X11:    cap = capture_x11(); break;
+    case CAPTURE_X11:    break; /* selected after xrandr determines the capture geometry */
 #ifdef HAVE_PORTAL
     case CAPTURE_PORTAL: cap = capture_portal(); break;
 #else
@@ -349,12 +381,37 @@ int main(int argc, char **argv)
       atexit(display_auto_destroy);
       printf("Created virtual display %s (%dx%d), removed when pspdisp stops.\n",
              name, g_opt.disp_w, g_opt.disp_h);
+    } else if (vertical) {
+      fprintf(stderr, "cannot create a portrait display. No mirror started.\n");
+      return 1;
     } else {
       VLOG("display: no virtual output available, mirroring instead\n");
     }
   }
 
+  /* X11 learns its capture rectangle from xrandr after backend selection.
+     Its sampling dimensions must match the XShm image allocated by init. */
+  if (g_opt.capture == CAPTURE_X11) cap = capture_x11();
   if (!cap->init()) { fprintf(stderr, "capture init failed\n"); display_auto_destroy(); return 1; }
+  if (vertical) {
+    /* A Wayland mode change can land after the first buffer. Never stream
+       the compositor's temporary landscape mode as a stretched portrait. */
+    for (int i = 0; i < 20; ++i) {
+      if (!run || !cap->grab()) {
+        if (run) fprintf(stderr, "cannot capture the portrait display\n");
+        cap->term();
+        return 1;
+      }
+      if (cap->width == g_opt.disp_w && cap->height == g_opt.disp_h) break;
+      if (i == 19) {
+        fprintf(stderr, "requested %dx%d portrait display, got %dx%d\n",
+                g_opt.disp_w, g_opt.disp_h, cap->width, cap->height);
+        cap->term();
+        return 1;
+      }
+      usleep(50000);
+    }
+  }
   if (g_opt.input && !input_init()) g_opt.input = false;
   if (g_opt.audio && !audio_init()) g_opt.audio = false;
 

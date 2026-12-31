@@ -52,6 +52,10 @@ const char *display_auto_create(int w, int h)
   wm = detect_wm();
   if (wm == WM_NONE) return NULL;
 
+  /* The high-resolution portrait preset is a 340x600 logical desktop.
+     Keep native portrait at 1x and existing landscape defaults intact. */
+  int portrait = w < h;
+  int doubled = w == 2 * PSP_H && h == 2 * PSP_W;
   char cmd[1500];
   if (wm == WM_SWAY) {
     /* snapshot HEADLESS-* before, create one, diff to find its name, place it
@@ -68,10 +72,10 @@ const char *display_auto_create(int w, int h)
       "done;"
       "[ -z \"$new\" ] && exit 1;"
       "xoff=$((ncount * 1920));"
-      "swaymsg \"output $new mode --custom %dx%d\" >/dev/null 2>&1;"
+      "swaymsg \"output $new mode --custom %dx%d%s\" >/dev/null 2>&1;"
       "swaymsg \"output $new position $xoff 0\" >/dev/null 2>&1;"
       "printf '%%s' \"$new\"",
-      w, h);
+      w, h, doubled ? " scale 1.6" : portrait ? " scale 1" : "");
   } else if (wm == WM_HYPR) {
     /* Hyprland: create a headless output, find the new HEADLESS-* name, then
        set its mode/position with a monitor keyword. */
@@ -87,9 +91,13 @@ const char *display_auto_create(int w, int h)
       "done;"
       "[ -z \"$new\" ] && exit 1;"
       "xoff=$((ncount * 1920));"
-      "hyprctl keyword monitor \"$new,%dx%d,${xoff}x0,1\" >/dev/null 2>&1;"
+      /* The generated HEADLESS-N name and numerical preset values are the
+         only substitutions here. Support Lua and legacy monitor rules. */
+      "if [ %d = 1 ] && hyprctl eval \"hl.monitor({output='$new',mode='%dx%d@60',"
+      "position='${xoff}x0',scale=%s})\" 2>/dev/null | grep -qx ok; then :; else "
+      "hyprctl keyword monitor \"$new,%dx%d,${xoff}x0,%s\" >/dev/null 2>&1; fi;"
       "printf '%%s' \"$new\"",
-      w, h);
+      portrait, w, h, doubled ? "1.6" : "1", w, h, doubled ? "1.6" : "1");
   } else { /* WM_X11: grow the framebuffer and carve the off-screen strip */
     /* Place a w x h region just right of the current desktop. The framebuffer is
        grown to (curW + w) so the strip lives in video memory but on no physical

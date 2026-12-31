@@ -55,6 +55,7 @@ void displayInit(void)
   sceGuSync(0, 0);
   sceDisplayWaitVblankStart();
   sceGuDisplay(GU_TRUE);
+  guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTVSYNC);
 }
 
 void displayClear(unsigned int color)
@@ -69,7 +70,11 @@ void displayClear(unsigned int color)
 
 void displaySwap(void)
 {
+  /* The GU swaps its pointers immediately, but the LCD still owns the
+     old front buffer until vblank. Wait before reusing it for GU or CPU
+     drawing, including the debug overlay and connection prompts. */
   sceGuSwapBuffers();
+  sceDisplayWaitVblankStart();
   l_drawOff ^= FRAME_OFF;
 }
 
@@ -93,18 +98,21 @@ static void setupOrtho(void)
 
 /* The PSP texture sampler maxes out at 512 wide, so the 480-wide frame is blit
    in 32px vertical slices (the classic PSP "advanceBlit"). */
-static void slicedBlit(float startX, float startY, float imageWidth)
+static void slicedBlit(float startX, float startY, float imageWidth, float imageHeight)
 {
   sceGuTexScale(1.0f / 512.0f, 1.0f / 512.0f);
 
   for (float xPos = 0.0f; xPos < imageWidth; xPos += 32.0f)
   {
+    /* 272 is eight full strips plus 16 pixels. Stay within the actual
+       decoded image even though the GU texture is declared as 512x512. */
+    float end = xPos + 32.0f;
+    if (end > imageWidth) end = imageWidth;
     texturedVertex *v = (texturedVertex *)sceGuGetMemory(4 * sizeof(texturedVertex));
-    v[0].color = v[1].color = v[2].color = v[3].color = 0xFFFFFFFF;
-    v[0].u = xPos;          v[0].v = 0;      v[0].x = startX + xPos;          v[0].y = startY;          v[0].z = 0;
-    v[1].u = xPos + 32.0f;  v[1].v = 0;      v[1].x = startX + xPos + 32.0f;  v[1].y = startY;          v[1].z = 0;
-    v[2].u = xPos + 32.0f;  v[2].v = 512.0f; v[2].x = startX + xPos + 32.0f;  v[2].y = startY + 512.0f; v[2].z = 0;
-    v[3].u = xPos;          v[3].v = 512.0f; v[3].x = startX + xPos;          v[3].y = startY + 512.0f; v[3].z = 0;
+    v[0] = (texturedVertex){xPos, 0,           0xFFFFFFFF, startX + xPos, startY,               0};
+    v[1] = (texturedVertex){end,  0,           0xFFFFFFFF, startX + end,  startY,               0};
+    v[2] = (texturedVertex){end,  imageHeight, 0xFFFFFFFF, startX + end,  startY + imageHeight, 0};
+    v[3] = (texturedVertex){xPos, imageHeight, 0xFFFFFFFF, startX + xPos, startY + imageHeight, 0};
     sceGumDrawArray(GU_TRIANGLE_FAN,
                     GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
                     4, 0, v);
@@ -134,9 +142,10 @@ void displayDrawFrame(unsigned int *pixels, unsigned int rotation)
   sceGuTexMode(GU_PSM_8888, 0, 0, GU_FALSE);
   sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
   sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+  sceGuTexFlush();
   sceGuTexImage(0, 512, 512, imageWidth, (void *)pixels);
 
-  slicedBlit(-0.5f * imageWidth, -0.5f * imageHeight, imageWidth);
+  slicedBlit(-0.5f * imageWidth, -0.5f * imageHeight, imageWidth, imageHeight);
 
   sceGuFinish();
   sceGuSync(0, 0);
